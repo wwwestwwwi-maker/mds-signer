@@ -1,0 +1,59 @@
+name: Build MDS Signer IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Распаковать исходники
+        run: |
+          if [ -f MDSSigner.zip ]; then unzip -q -o MDSSigner.zip; fi
+          ls
+
+      - name: Установить XcodeGen
+        run: brew install xcodegen
+
+      - name: Сгенерировать проект
+        working-directory: MDSSigner
+        run: xcodegen generate
+
+      - name: Собрать приложение
+        working-directory: MDSSigner
+        run: |
+          set -o pipefail
+          xcodebuild -project MDSSigner.xcodeproj -scheme MDSSigner \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | tail -n 40
+
+      - name: Упаковать IPA
+        working-directory: MDSSigner
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MDSSigner.app Payload/
+          zip -qry MDSSigner.ipa Payload
+
+      - name: Загрузить IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MDSSigner-ipa
+          path: MDSSigner/MDSSigner.ipa
+
+      - name: Показать ошибки сборки
+        if: failure()
+        working-directory: MDSSigner
+        run: grep -n "error:" build.log | head -n 60 || true
+
+      - name: Сохранить полный лог
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: MDSSigner/build.log
